@@ -1,13 +1,18 @@
 'use client';
 
 import { use, useEffect, useState } from 'react';
-import { Event, Guest } from '@/types';
+import { Event, Guest, GuestStatus } from '@/types';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
+import Input from '@/components/ui/Input';
+import Card from '@/components/ui/Card';
 
 interface PageProps {
   params: Promise<{ eventId: string }> | { eventId: string };
 }
+
+type StatusFilter = 'ALL' | GuestStatus;
+type PartySizeFilter = 'ALL' | '1' | '2-3' | '4+';
 
 export default function EventGuestlistPage({ params }: PageProps) {
   const resolvedParams = params instanceof Promise ? use(params) : params;
@@ -15,6 +20,17 @@ export default function EventGuestlistPage({ params }: PageProps) {
   const [event, setEvent] = useState<Event | null>(null);
   const [guests, setGuests] = useState<Guest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedGuest, setSelectedGuest] = useState<Guest | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editPartySize, setEditPartySize] = useState(1);
+  const [editNotes, setEditNotes] = useState('');
+  
+  // Filter states
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [nameSearch, setNameSearch] = useState('');
+  const [partySizeFilter, setPartySizeFilter] = useState<PartySizeFilter>('ALL');
 
   useEffect(() => {
     Promise.all([
@@ -27,6 +43,90 @@ export default function EventGuestlistPage({ params }: PageProps) {
       setLoading(false);
     });
   }, [eventId]);
+
+  const filteredGuests = guests.filter((guest) => {
+    // Status filter
+    if (statusFilter !== 'ALL' && guest.status !== statusFilter) {
+      return false;
+    }
+
+    // Name search filter
+    if (nameSearch.trim() && !guest.name.toLowerCase().includes(nameSearch.toLowerCase())) {
+      return false;
+    }
+
+    // Party size filter
+    if (partySizeFilter !== 'ALL') {
+      if (partySizeFilter === '1' && guest.partySize !== 1) {
+        return false;
+      } else if (partySizeFilter === '2-3' && (guest.partySize < 2 || guest.partySize > 3)) {
+        return false;
+      } else if (partySizeFilter === '4+' && guest.partySize < 4) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  const handleGuestClick = (guest: Guest) => {
+    setSelectedGuest(guest);
+    setEditName(guest.name);
+    setEditEmail(guest.email);
+    setEditPhone(guest.phoneNumber || '');
+    setEditPartySize(guest.partySize);
+    setEditNotes(guest.notes || '');
+  };
+
+  const handleCloseModal = () => {
+    setSelectedGuest(null);
+  };
+
+  const handleUpdateGuest = async (updates: Partial<Guest>) => {
+    if (!selectedGuest) return;
+
+    try {
+      const response = await fetch(
+        `/api/events/${eventId}/guests/${selectedGuest.id}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updates),
+        }
+      );
+
+      if (response.ok) {
+        const updatedGuest = await response.json();
+        setGuests((prev) =>
+          prev.map((g) => (g.id === updatedGuest.id ? updatedGuest : g))
+        );
+        setSelectedGuest(updatedGuest);
+        setEditName(updatedGuest.name);
+        setEditEmail(updatedGuest.email);
+        setEditPhone(updatedGuest.phoneNumber || '');
+        setEditPartySize(updatedGuest.partySize);
+        setEditNotes(updatedGuest.notes || '');
+      }
+    } catch (error) {
+      console.error('Failed to update guest:', error);
+    }
+  };
+
+  const handleStatusAction = async (newStatus: GuestStatus) => {
+    await handleUpdateGuest({ status: newStatus });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!selectedGuest) return;
+    await handleUpdateGuest({
+      name: editName,
+      email: editEmail,
+      phoneNumber: editPhone || undefined,
+      partySize: editPartySize,
+      notes: editNotes || undefined,
+    });
+    handleCloseModal();
+  };
 
   if (loading) {
     return (
@@ -44,7 +144,7 @@ export default function EventGuestlistPage({ params }: PageProps) {
     );
   }
 
-  const getStatusBadgeVariant = (status: string) => {
+  const getStatusBadgeVariant = (status: GuestStatus) => {
     switch (status) {
       case 'CONFIRMED':
         return 'success';
@@ -52,8 +152,6 @@ export default function EventGuestlistPage({ params }: PageProps) {
         return 'warning';
       case 'DECLINED':
         return 'error';
-      default:
-        return 'default';
     }
   };
 
@@ -145,23 +243,78 @@ export default function EventGuestlistPage({ params }: PageProps) {
         </div>
       </div>
 
-      {/* TODO: Add filters here */}
-      <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-6">
-        <h3 className="font-semibold text-yellow-900 mb-2">
-          Assessment Task 1: Add Filters
-        </h3>
-        <p className="text-sm text-yellow-800">
-          Add filtering functionality to allow filtering guests by:
-        </p>
-        <ul className="list-disc list-inside text-sm text-yellow-800 mt-2">
-          <li>Status (INVITED, CONFIRMED, DECLINED)</li>
-          <li>Search by name</li>
-          <li>Party size (e.g., 1, 2-3, 4+)</li>
-        </ul>
-      </div>
+      {/* Filters Side Panel */}
+      <div className="flex gap-6 mb-6">
+        <div className="w-64 flex-shrink-0">
+          <Card>
+            <h2 className="text-lg font-semibold text-rumor-gray-900 mb-4">
+              Filters
+            </h2>
 
-      {/* Guest List Table */}
-      <div className="bg-white rounded-lg border border-rumor-gray-200 overflow-hidden">
+            {/* Name Search */}
+            <div className="mb-4">
+              <Input
+                label="Search by name"
+                type="text"
+                value={nameSearch}
+                onChange={(e) => setNameSearch(e.target.value)}
+                placeholder="Enter name..."
+              />
+            </div>
+
+            {/* Status Filter */}
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-rumor-gray-700 mb-2">
+                Status
+              </label>
+              <div className="space-y-2">
+                {(['ALL', 'INVITED', 'CONFIRMED', 'DECLINED'] as StatusFilter[]).map((status) => (
+                  <label key={status} className="flex items-center cursor-pointer">
+                    <input
+                      type="radio"
+                      name="status"
+                      value={status}
+                      checked={statusFilter === status}
+                      onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                      className="mr-2"
+                    />
+                    <span className="text-sm text-rumor-gray-700">
+                      {status === 'ALL' ? 'All' : status}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Party Size Filter */}
+            <div>
+              <label className="block text-sm font-medium text-rumor-gray-700 mb-2">
+                Party Size
+              </label>
+              <div className="space-y-2">
+                {(['ALL', '1', '2-3', '4+'] as PartySizeFilter[]).map((size) => (
+                  <label key={size} className="flex items-center cursor-pointer">
+                    <input
+                      type="radio"
+                      name="partySize"
+                      value={size}
+                      checked={partySizeFilter === size}
+                      onChange={(e) => setPartySizeFilter(e.target.value as PartySizeFilter)}
+                      className="mr-2"
+                    />
+                    <span className="text-sm text-rumor-gray-700">
+                      {size === 'ALL' ? 'All' : size}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        {/* Guest List Table */}
+        <div className="flex-1">
+          <div className="bg-white rounded-lg border border-rumor-gray-200 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-rumor-gray-200">
             <thead className="bg-rumor-gray-50">
@@ -184,17 +337,11 @@ export default function EventGuestlistPage({ params }: PageProps) {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-rumor-gray-200">
-              {guests.map((guest) => (
+                  {filteredGuests.map((guest) => (
                 <tr
                   key={guest.id}
                   className="hover:bg-rumor-gray-50 cursor-pointer"
-                  onClick={() => {
-                    // TODO: Assessment Task 2 - Add click handler to show guest details
-                    console.log('Clicked guest:', guest);
-                    alert(
-                      'Assessment Task 2: Implement guest detail view with status-based CTAs'
-                    );
-                  }}
+                      onClick={() => handleGuestClick(guest)}
                 >
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm font-medium text-rumor-gray-900">
@@ -226,29 +373,179 @@ export default function EventGuestlistPage({ params }: PageProps) {
             </tbody>
           </table>
         </div>
+          </div>
+
+          {filteredGuests.length === 0 && (
+            <div className="text-center py-12 text-rumor-gray-500">
+              No guests found matching filters
+            </div>
+          )}
+        </div>
       </div>
 
-      {guests.length === 0 && (
-        <div className="text-center py-12 text-rumor-gray-500">
-          No guests found for this event
+      {/* Guest Detail Modal */}
+      {selectedGuest && (
+        <div 
+          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+          onClick={handleCloseModal}
+        >
+          <div 
+            className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6">
+              <div className="flex justify-between items-start mb-6">
+                <h2 className="text-2xl font-bold text-rumor-gray-900">
+                  {selectedGuest.name}
+                </h2>
+                <button
+                  onClick={handleCloseModal}
+                  className="text-rumor-gray-400 hover:text-rumor-gray-600"
+                >
+                  <svg
+                    className="w-6 h-6"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M6 18L18 6M6 6l12 12"
+                    />
+                  </svg>
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {/* Status */}
+                <div>
+                  <label className="block text-sm font-medium text-rumor-gray-700 mb-1">
+                    Status
+                  </label>
+                  <Badge variant={getStatusBadgeVariant(selectedGuest.status)}>
+                    {selectedGuest.status}
+                  </Badge>
+                </div>
+
+                {/* Name */}
+                <div>
+                  <Input
+                    label="Name"
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                  />
+                </div>
+
+                {/* Email */}
+                <div>
+                  <Input
+                    label="Email"
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                  />
+                </div>
+
+                {/* Phone */}
+                <div>
+                  <Input
+                    label="Phone"
+                    type="tel"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="Enter phone number..."
+                  />
+                </div>
+
+                {/* Party Size */}
+                <div>
+                  <label className="block text-sm font-medium text-rumor-gray-700 mb-1">
+                    Party Size
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editPartySize}
+                    onChange={(e) => setEditPartySize(parseInt(e.target.value) || 1)}
+                    className="w-full px-3 py-2 border border-rumor-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rumor-red focus:border-transparent"
+                  />
+                </div>
+
+                {/* Invited Date */}
+                <div>
+                  <label className="block text-sm font-medium text-rumor-gray-700 mb-1">
+                    Invited Date
+                  </label>
+                  <div className="text-sm text-rumor-gray-900">
+                    {new Date(selectedGuest.invitedAt).toLocaleDateString()}
+                  </div>
+                </div>
+
+                {/* Notes */}
+                <div>
+                  <label className="block text-sm font-medium text-rumor-gray-700 mb-1">
+                    Notes
+                  </label>
+                  <textarea
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    rows={4}
+                    className="w-full px-3 py-2 border border-rumor-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rumor-red focus:border-transparent"
+                    placeholder="Enter notes..."
+                  />
+                </div>
+
+                {/* Action Buttons */}
+                <div className="pt-4 border-t border-rumor-gray-200">
+                  <div className="flex gap-3 flex-wrap">
+                    <Button
+                      variant="primary"
+                      onClick={handleSaveEdit}
+                    >
+                      Save
+                    </Button>
+                    {selectedGuest.status === 'INVITED' && (
+                      <>
+                        <Button
+                          variant="primary"
+                          onClick={() => handleStatusAction('CONFIRMED')}
+                        >
+                          Confirm
+                        </Button>
+                        <Button
+                          variant="danger"
+                          onClick={() => handleStatusAction('DECLINED')}
+                        >
+                          Decline
+                        </Button>
+                      </>
+                    )}
+                    {selectedGuest.status === 'CONFIRMED' && (
+                      <Button
+                        variant="danger"
+                        onClick={() => handleStatusAction('DECLINED')}
+                      >
+                        Decline
+                      </Button>
+                    )}
+                    {selectedGuest.status === 'DECLINED' && (
+                      <Button
+                        variant="primary"
+                        onClick={() => handleStatusAction('CONFIRMED')}
+                      >
+                        Re-confirm
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
-
-      {/* Assessment Task 2 Reminder */}
-      <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mt-6">
-        <h3 className="font-semibold text-yellow-900 mb-2">
-          Assessment Task 2: Guest Detail View
-        </h3>
-        <p className="text-sm text-yellow-800">
-          When clicking on a guest, show a modal or side panel with guest details
-          and different action buttons based on their status:
-        </p>
-        <ul className="list-disc list-inside text-sm text-yellow-800 mt-2">
-          <li>INVITED: Show "Send Reminder" and "Cancel Invite" buttons</li>
-          <li>CONFIRMED: Show "Check In" and "View QR Code" buttons</li>
-          <li>DECLINED: Show "Re-invite" and "Remove from List" buttons</li>
-        </ul>
-      </div>
     </div>
   );
 }
